@@ -32,14 +32,13 @@ function Initialize-Platform-MacOS {
 function Deploy-Stub-MacOS {
     param([string]$ExeName)
 
-    if (-not (Test-Path $script:MirrorsDir)) {
-        New-Item -ItemType Directory -Path $script:MirrorsDir -Force | Out-Null
-    }
     if (-not (Test-Path $script:StubSource)) {
         throw "Stub source not found: $script:StubSource"
     }
 
+    # Keep the folder part of Discord's exe path, same as Windows.
     $target = Join-Path $script:MirrorsDir $ExeName
+    New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
     Copy-Item -Path $script:StubSource -Destination $target -Force
     # Copy-Item doesn't reliably preserve the executable bit across
     # filesystems/pwsh versions - set it explicitly rather than assume.
@@ -48,10 +47,9 @@ function Deploy-Stub-MacOS {
 }
 
 function Start-Mirror-MacOS {
-    param([string]$ExePath)
+    param([string]$ExePath, [int]$Seconds = $MirrorDurationSeconds)
 
-    $seconds = [int]$MirrorDurationSeconds
-    $proc = Start-Process -FilePath $ExePath -ArgumentList "$seconds" -PassThru
+    $proc = Start-Process -FilePath $ExePath -ArgumentList "$Seconds" -PassThru
 
     Start-Sleep -Milliseconds 1200
     $alive = $false

@@ -44,6 +44,7 @@ src/
 │   ├── PlatformDispatch.ps1   # OS detection + Initialize-Platform/Deploy-Stub/Start-Mirror dispatchers
 │   ├── Discovery.ps1          # Get-DetectableApps, matching/scoring, Steam fallback, exe selection
 │   ├── Queue.ps1              # mirror queue, /stop, /status, Start-MirrorForGame
+│   ├── DevBatch.ps1           # dev-only /dev [count] [seconds] [niche] (needs -Dev): many games back to back
 │   └── InputLoop.ps1          # completion-menu rendering + the custom Read-MirrorCommand key loop
 └── Platform/
     ├── Windows.ps1            # Windows-only mechanics (see below)
@@ -232,6 +233,10 @@ non-interactive `-GameName` path or the REPL loop.
   (`MaxVisibleRows + 2` rows: divider + candidates + hint), clearing every row
   every call — this is what prevents stray characters being left behind on a
   shorter redraw. Keep that invariant if you touch `Show-CompletionMenu`.
+- **Exe names keep their folder from Discord's list** (`_retail_/wow.exe`
+  deploys to `mirrors\_retail_\wow.exe`, not `mirrors\wow.exe`) — ~85% of
+  Windows entries have one, and stripping it made those games undetectable
+  (confirmed live on Windows: keeping the folder fixed them).
 - **Windows: elevated runs must de-elevate the launch**, not just the
   display — spawning directly from an elevated script would inherit the
   elevated token and become invisible to Discord's (standard-integrity)

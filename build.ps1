@@ -18,6 +18,7 @@ $files = @(
     'src/Platform/MacOS.ps1'
     'src/Common/Discovery.ps1'
     'src/Common/Queue.ps1'
+    'src/Common/DevBatch.ps1'
     'src/Common/InputLoop.ps1'
     'src/Main.Driver.ps1'
 )

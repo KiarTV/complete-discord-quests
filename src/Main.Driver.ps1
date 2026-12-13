@@ -13,6 +13,9 @@ function Show-Help {
     Write-Host "    /stop all         stop the running mirror and clear the queue" -ForegroundColor Gray
     Write-Host "    /help             show this list" -ForegroundColor Gray
     Write-Host "    /exit             quit (or just press Enter)" -ForegroundColor Gray
+    if ($Dev) {
+        Write-Host "    /dev [count] [seconds] [niche]   dev: run [100] different games for [15]s each" -ForegroundColor DarkYellow
+    }
     Write-Host ""
 }
 
@@ -87,7 +90,8 @@ function Invoke-QuestMirror {
         return
     }
 
-    $exeName = Split-Path $exe.name -Leaf
+    # Full relative path, folder included - see Deploy-Stub-Windows.
+    $exeName = $exe.name
     Write-Ok "Target exe: $exeName"
 
     if ($Interactive -and (Test-MirrorActive)) {
@@ -112,6 +116,7 @@ if ($GameName) {
     Write-BigBanner
     $platformLabel = if ($script:PlatformOS -eq 'darwin') { 'macOS' } else { 'Windows' }
     Write-Meta "Platform: $platformLabel"
+    if ($Dev) { Write-Meta "Dev mode on - /dev [count] [seconds] [niche] available" }
     Write-Meta "Each mirror runs ~17.5 min. Type /help for commands."
 
     while ($true) {
@@ -127,6 +132,25 @@ if ($GameName) {
             '^/status$' { Show-ActiveMirrors; continue }
             '^/stop\s+all$' { Stop-AllMirrors; continue }
             '^/stop\s+(.+)$' { Stop-Mirror -Query $Matches[1].Trim(); continue }
+            '^/dev(?:\s+batch)?(?:\s+(\d+))?(?:\s+(\d+))?(?:\s+(niche|popular))?$' {
+                if (-not $Dev) { Write-Err2 "Dev commands need the script started with -Dev"; continue }
+                $count = if ($Matches[1]) { [int]$Matches[1] } else { 100 }
+                $secs = if ($Matches[2]) { [int]$Matches[2] } else { 15 }
+                $mode = if ($Matches[3]) { $Matches[3].ToLowerInvariant() } else { 'popular' }
+                Write-Divider
+                try {
+                    Invoke-DevBatch -Count $count -Seconds $secs -Mode $mode
+                } catch {
+                    Write-Err2 "Unexpected error: $($_.Exception.Message)"
+                }
+                continue
+            }
+            '^/' {
+                # Otherwise a mistyped command gets looked up as a game name
+                # and silently starts a mirror for whatever it fuzzy-matches.
+                Write-Err2 "Unknown command '$($gameInput.Trim())' - type /help"
+                continue
+            }
             default {
                 Write-Divider
                 try {

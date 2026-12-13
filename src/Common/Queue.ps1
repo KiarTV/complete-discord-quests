@@ -33,7 +33,9 @@ function Get-ActiveMirrorInfo {
         # than crash - if it's still actually running, the next poll picks
         # it back up.
         try {
-            $exeName = Split-Path $_.Path -Leaf
+            # Path relative to the mirrors dir, in the list's '/' form, so it
+            # matches the MirrorNameMap key (e.g. _retail_/wow.exe).
+            $exeName = $_.Path.Substring($script:MirrorsDir.Length).TrimStart('\', '/').Replace('\', '/')
             $displayName = $script:MirrorNameMap[$exeName]
             if (-not $displayName) { $displayName = $exeName }
             [PSCustomObject]@{ Process = $_; ExeName = $exeName; DisplayName = $displayName }

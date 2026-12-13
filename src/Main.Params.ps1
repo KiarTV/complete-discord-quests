@@ -13,7 +13,9 @@
 
 param(
     [string]$GameName,
-    [int]$ExeChoice = 0
+    [int]$ExeChoice = 0,
+    # Unlocks dev-only REPL commands (/dev batch) - see Common/DevBatch.ps1.
+    [switch]$Dev
 )
 
 $ErrorActionPreference = 'Stop'

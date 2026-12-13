@@ -138,27 +138,26 @@ function Initialize-Platform-Windows {
 function Deploy-Stub-Windows {
     param([string]$ExeName)
 
-    if (-not (Test-Path $script:MirrorsDir)) {
-        New-Item -ItemType Directory -Path $script:MirrorsDir -Force | Out-Null
-    }
     if (-not (Test-Path $script:StubSource)) {
         throw "Stub source not found: $script:StubSource"
     }
 
-    $target = Join-Path $script:MirrorsDir $ExeName
+    # Keep the folder part of Discord's exe path (e.g. _retail_/wow.exe) -
+    # backslashes so the path matches what Get-Process .Path reports.
+    $target = Join-Path $script:MirrorsDir $ExeName.Replace('/', '\')
+    New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
     Copy-Item -Path $script:StubSource -Destination $target -Force
     return $target
 }
 
 function Start-Mirror-Windows {
-    param([string]$ExePath)
+    param([string]$ExePath, [int]$Seconds = $MirrorDurationSeconds)
 
     # Discord only counts the mirror as running while its window is in a
     # normal (restored) state - Minimized reads as not-running (confirmed
     # via live testing). So launch visibly, then move the window off every
     # monitor instead of minimizing it.
-    $seconds = [int]$MirrorDurationSeconds
-    $mirrorArgs = "/c timeout /t $seconds /nobreak >nul"
+    $mirrorArgs = "/c timeout /t $Seconds /nobreak >nul"
     $exeName = Split-Path $ExePath -Leaf
 
     if (Test-IsElevated) {

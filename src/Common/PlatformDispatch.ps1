@@ -39,14 +39,19 @@ function Initialize-Platform {
 
 function Deploy-Stub {
     param([string]$ExeName)
+    # ExeName is a relative path from Discord's remote list - never let it
+    # write outside the mirrors folder.
+    if ([IO.Path]::IsPathRooted($ExeName) -or ($ExeName -split '[\\/]') -contains '..') {
+        throw "Refusing unsafe executable path: $ExeName"
+    }
     if ($script:PlatformOS -eq 'win32') { return Deploy-Stub-Windows -ExeName $ExeName }
     return Deploy-Stub-MacOS -ExeName $ExeName
 }
 
 function Start-Mirror {
-    param([string]$ExePath)
-    if ($script:PlatformOS -eq 'win32') { return Start-Mirror-Windows -ExePath $ExePath }
-    return Start-Mirror-MacOS -ExePath $ExePath
+    param([string]$ExePath, [int]$Seconds = $MirrorDurationSeconds)
+    if ($script:PlatformOS -eq 'win32') { return Start-Mirror-Windows -ExePath $ExePath -Seconds $Seconds }
+    return Start-Mirror-MacOS -ExePath $ExePath -Seconds $Seconds
 }
 
 function Stop-MirrorProcess {

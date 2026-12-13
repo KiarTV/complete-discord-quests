@@ -19,7 +19,9 @@
 
 param(
     [string]$GameName,
-    [int]$ExeChoice = 0
+    [int]$ExeChoice = 0,
+    # Unlocks dev-only REPL commands (/dev batch) - see Common/DevBatch.ps1.
+    [switch]$Dev
 )
 
 $ErrorActionPreference = 'Stop'
@@ -218,14 +220,19 @@ function Initialize-Platform {
 
 function Deploy-Stub {
     param([string]$ExeName)
+    # ExeName is a relative path from Discord's remote list - never let it
+    # write outside the mirrors folder.
+    if ([IO.Path]::IsPathRooted($ExeName) -or ($ExeName -split '[\\/]') -contains '..') {
+        throw "Refusing unsafe executable path: $ExeName"
+    }
     if ($script:PlatformOS -eq 'win32') { return Deploy-Stub-Windows -ExeName $ExeName }
     return Deploy-Stub-MacOS -ExeName $ExeName
 }
 
 function Start-Mirror {
-    param([string]$ExePath)
-    if ($script:PlatformOS -eq 'win32') { return Start-Mirror-Windows -ExePath $ExePath }
-    return Start-Mirror-MacOS -ExePath $ExePath
+    param([string]$ExePath, [int]$Seconds = $MirrorDurationSeconds)
+    if ($script:PlatformOS -eq 'win32') { return Start-Mirror-Windows -ExePath $ExePath -Seconds $Seconds }
+    return Start-Mirror-MacOS -ExePath $ExePath -Seconds $Seconds
 }
 
 function Stop-MirrorProcess {
@@ -375,27 +382,26 @@ function Initialize-Platform-Windows {
 function Deploy-Stub-Windows {
     param([string]$ExeName)
 
-    if (-not (Test-Path $script:MirrorsDir)) {
-        New-Item -ItemType Directory -Path $script:MirrorsDir -Force | Out-Null
-    }
     if (-not (Test-Path $script:StubSource)) {
         throw "Stub source not found: $script:StubSource"
     }
 
-    $target = Join-Path $script:MirrorsDir $ExeName
+    # Keep the folder part of Discord's exe path (e.g. _retail_/wow.exe) -
+    # backslashes so the path matches what Get-Process .Path reports.
+    $target = Join-Path $script:MirrorsDir $ExeName.Replace('/', '\')
+    New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
     Copy-Item -Path $script:StubSource -Destination $target -Force
     return $target
 }
 
 function Start-Mirror-Windows {
-    param([string]$ExePath)
+    param([string]$ExePath, [int]$Seconds = $MirrorDurationSeconds)
 
     # Discord only counts the mirror as running while its window is in a
     # normal (restored) state - Minimized reads as not-running (confirmed
     # via live testing). So launch visibly, then move the window off every
     # monitor instead of minimizing it.
-    $seconds = [int]$MirrorDurationSeconds
-    $mirrorArgs = "/c timeout /t $seconds /nobreak >nul"
+    $mirrorArgs = "/c timeout /t $Seconds /nobreak >nul"
     $exeName = Split-Path $ExePath -Leaf
 
     if (Test-IsElevated) {
@@ -478,14 +484,13 @@ function Initialize-Platform-MacOS {
 function Deploy-Stub-MacOS {
     param([string]$ExeName)
 
-    if (-not (Test-Path $script:MirrorsDir)) {
-        New-Item -ItemType Directory -Path $script:MirrorsDir -Force | Out-Null
-    }
     if (-not (Test-Path $script:StubSource)) {
         throw "Stub source not found: $script:StubSource"
     }
 
+    # Keep the folder part of Discord's exe path, same as Windows.
     $target = Join-Path $script:MirrorsDir $ExeName
+    New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
     Copy-Item -Path $script:StubSource -Destination $target -Force
     # Copy-Item doesn't reliably preserve the executable bit across
     # filesystems/pwsh versions - set it explicitly rather than assume.
@@ -494,10 +499,9 @@ function Deploy-Stub-MacOS {
 }
 
 function Start-Mirror-MacOS {
-    param([string]$ExePath)
+    param([string]$ExePath, [int]$Seconds = $MirrorDurationSeconds)
 
-    $seconds = [int]$MirrorDurationSeconds
-    $proc = Start-Process -FilePath $ExePath -ArgumentList "$seconds" -PassThru
+    $proc = Start-Process -FilePath $ExePath -ArgumentList "$Seconds" -PassThru
 
     Start-Sleep -Milliseconds 1200
     $alive = $false
@@ -657,8 +661,8 @@ function Select-BestExecutable {
         return $ordered[$PresetChoice - 1]
     }
 
-    # Discord's detection just checks the process name against its list, so
-    # any of these is equally "correct" - no need to ask, always take the
+    # Any of these is equally "correct" (the folder part is reproduced on
+    # deploy) - no need to ask, always take the
     # first, unless the user explicitly wants to pick (e.g. the first one
     # didn't get detected for some reason) via a trailing --pick flag.
     if (-not $ForcePrompt) {
@@ -725,7 +729,9 @@ function Get-ActiveMirrorInfo {
         # than crash - if it's still actually running, the next poll picks
         # it back up.
         try {
-            $exeName = Split-Path $_.Path -Leaf
+            # Path relative to the mirrors dir, in the list's '/' form, so it
+            # matches the MirrorNameMap key (e.g. _retail_/wow.exe).
+            $exeName = $_.Path.Substring($script:MirrorsDir.Length).TrimStart('\', '/').Replace('\', '/')
             $displayName = $script:MirrorNameMap[$exeName]
             if (-not $displayName) { $displayName = $exeName }
             [PSCustomObject]@{ Process = $_; ExeName = $exeName; DisplayName = $displayName }
@@ -865,6 +871,141 @@ function Start-MirrorForGame {
         Write-Ok "Mirror running - PID $($proc.Id), expires ~$expires"
         Write-Meta "Stop early with: /stop $DisplayName"
     }
+}
+
+# --- src/Common/DevBatch.ps1 -----------------------------------------------
+# ---------------------------------------------------------------------------
+# Dev-only batch mode - runs many different games back to back for a few
+# seconds each (e.g. for "played N different games" style badges). Only
+# reachable via the /dev batch REPL command, which only exists when the
+# script is started with -Dev - the `irm | iex` one-liner can't pass
+# parameters, so regular users never see it. Blocks the prompt while it
+# runs; Esc aborts.
+# ---------------------------------------------------------------------------
+
+function Get-DevBatchGames {
+    param($Apps, [int]$Count, [ValidateSet('popular', 'niche')][string]$Mode = 'popular')
+
+    # The detectable list is self-registered by any developer, so lots of
+    # entries are obscure/test apps. Storefront links are the same "this is
+    # a real release" signal Find-GameMatch tie-breaks on.
+    $candidates = foreach ($app in $Apps) {
+        $exe = @($app.executables | Where-Object { $_.os -eq $script:AppOsKey -and -not $_.is_launcher }) | Select-Object -First 1
+        if ($exe) {
+            [PSCustomObject]@{
+                ExeName = $exe.name
+                DisplayName = $app.name
+                Links = Get-StorefrontLinkCount $app
+            }
+        }
+    }
+
+    # Skip exe names several apps share (game.exe, launcher.exe, ...) -
+    # Discord could credit any one of those apps, quite possibly one that
+    # already counted, so they're not reliably a *different* game. Keyed on
+    # the bare filename, folder ignored, to stay on the safe side.
+    $exeCounts = @{}
+    foreach ($c in $candidates) {
+        $key = (Split-Path $c.ExeName -Leaf).ToLowerInvariant()
+        $exeCounts[$key] = 1 + [int]$exeCounts[$key]
+    }
+    $unique = @($candidates | Where-Object { $_.ExeName -and $exeCounts[(Split-Path $_.ExeName -Leaf).ToLowerInvariant()] -eq 1 })
+
+    if ($Mode -eq 'niche') {
+        # Exactly one storefront link is mostly small real Steam releases
+        # (~6k of them); zero links is mostly tools/emulators/test apps
+        # ("imgui sample", Mudlet, ...), so those stay excluded. Random, so
+        # repeated runs keep hitting games that haven't counted yet.
+        $pool = @($unique | Where-Object { $_.Links -eq 1 })
+        return @($pool | Get-Random -Count ([math]::Min($Count, $pool.Count)))
+    }
+    # Random sample from a pool ~3x bigger than asked for, so the picks stay
+    # well-known but rerunning doesn't replay the exact same list (and
+    # Get-Random also shuffles the play order).
+    $pool = @($unique | Sort-Object -Property Links -Descending | Select-Object -First ($Count * 3))
+    return @($pool | Get-Random -Count ([math]::Min($Count, $pool.Count)))
+}
+
+function Test-DevBatchAbort {
+    # KeyAvailable throws when stdin is redirected - treat that as "no key".
+    try {
+        while ([Console]::KeyAvailable) {
+            if ([Console]::ReadKey($true).Key -eq 'Escape') { return $true }
+        }
+    } catch {
+    }
+    return $false
+}
+
+function Invoke-DevBatch {
+    param([int]$Count = 100, [int]$Seconds = 15, [string]$Mode = 'popular')
+
+    if ((Test-MirrorActive) -or $script:MirrorQueue.Count -gt 0) {
+        Write-Err2 "A mirror is running or queued - /stop all first"
+        return
+    }
+
+    $games = @(Get-DevBatchGames -Apps (Get-DetectableApps) -Count $Count -Mode $Mode)
+    if ($games.Count -eq 0) {
+        Write-Err2 "No games with a known executable for this platform"
+        return
+    }
+
+    $minutes = [math]::Ceiling($games.Count * ($Seconds + 3) / 60)
+    Write-Step "Dev batch ($Mode): $($games.Count) games x ${Seconds}s (~$minutes min) - press Esc to abort"
+
+    $ok = 0
+    $failed = 0
+    $aborted = $false
+    for ($i = 0; $i -lt $games.Count; $i++) {
+        $g = $games[$i]
+        Write-Host ("  [{0,3}/{1}] {2} ({3})" -f ($i + 1), $games.Count, $g.DisplayName, $g.ExeName) -ForegroundColor Gray
+
+        $script:MirrorNameMap[$g.ExeName] = $g.DisplayName
+        # One bad game mustn't take down a ~25 minute run.
+        $target = $null
+        try {
+            $target = Deploy-Stub -ExeName $g.ExeName
+            $proc = Start-Mirror -ExePath $target -Seconds $Seconds
+
+            if ($proc.Alive) {
+                # The stub exits on its own after $Seconds; the grace period only
+                # matters if it somehow doesn't.
+                $deadline = (Get-Date).AddSeconds($Seconds + 5)
+                while ((Get-Date) -lt $deadline -and (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)) {
+                    if (Test-DevBatchAbort) { $aborted = $true; break }
+                    Start-Sleep -Milliseconds 250
+                }
+                Stop-MirrorProcess -ProcessId $proc.Id
+                $ok++
+            } else {
+                $failed++
+            }
+        } catch {
+            Write-Err2 "Failed: $($_.Exception.Message)"
+            $failed++
+        } finally {
+            # 100 copies of the stub would otherwise pile up in the mirrors dir.
+            # The image can stay locked for a moment after the process exits.
+            for ($try = 0; $try -lt 10 -and $target -and (Test-Path $target); $try++) {
+                Remove-Item $target -Force -ErrorAction SilentlyContinue
+                if (Test-Path $target) { Start-Sleep -Milliseconds 200 }
+            }
+            # Also drop the now-empty game folders the stub was nested in.
+            $dir = if ($target) { Split-Path $target }
+            while ($dir -and $dir.Length -gt $script:MirrorsDir.Length -and -not (Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
+                Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+                $dir = Split-Path $dir
+            }
+        }
+
+        if ($aborted) {
+            Write-Warn2 "Aborted after $($i + 1) of $($games.Count)"
+            break
+        }
+    }
+
+    Write-Ok "Dev batch done - $ok ran, $failed failed to start"
 }
 
 # --- src/Common/InputLoop.ps1 ----------------------------------------------
@@ -1231,6 +1372,9 @@ function Show-Help {
     Write-Host "    /stop all         stop the running mirror and clear the queue" -ForegroundColor Gray
     Write-Host "    /help             show this list" -ForegroundColor Gray
     Write-Host "    /exit             quit (or just press Enter)" -ForegroundColor Gray
+    if ($Dev) {
+        Write-Host "    /dev [count] [seconds] [niche]   dev: run [100] different games for [15]s each" -ForegroundColor DarkYellow
+    }
     Write-Host ""
 }
 
@@ -1305,7 +1449,8 @@ function Invoke-QuestMirror {
         return
     }
 
-    $exeName = Split-Path $exe.name -Leaf
+    # Full relative path, folder included - see Deploy-Stub-Windows.
+    $exeName = $exe.name
     Write-Ok "Target exe: $exeName"
 
     if ($Interactive -and (Test-MirrorActive)) {
@@ -1330,6 +1475,7 @@ if ($GameName) {
     Write-BigBanner
     $platformLabel = if ($script:PlatformOS -eq 'darwin') { 'macOS' } else { 'Windows' }
     Write-Meta "Platform: $platformLabel"
+    if ($Dev) { Write-Meta "Dev mode on - /dev [count] [seconds] [niche] available" }
     Write-Meta "Each mirror runs ~17.5 min. Type /help for commands."
 
     while ($true) {
@@ -1345,6 +1491,25 @@ if ($GameName) {
             '^/status$' { Show-ActiveMirrors; continue }
             '^/stop\s+all$' { Stop-AllMirrors; continue }
             '^/stop\s+(.+)$' { Stop-Mirror -Query $Matches[1].Trim(); continue }
+            '^/dev(?:\s+batch)?(?:\s+(\d+))?(?:\s+(\d+))?(?:\s+(niche|popular))?$' {
+                if (-not $Dev) { Write-Err2 "Dev commands need the script started with -Dev"; continue }
+                $count = if ($Matches[1]) { [int]$Matches[1] } else { 100 }
+                $secs = if ($Matches[2]) { [int]$Matches[2] } else { 15 }
+                $mode = if ($Matches[3]) { $Matches[3].ToLowerInvariant() } else { 'popular' }
+                Write-Divider
+                try {
+                    Invoke-DevBatch -Count $count -Seconds $secs -Mode $mode
+                } catch {
+                    Write-Err2 "Unexpected error: $($_.Exception.Message)"
+                }
+                continue
+            }
+            '^/' {
+                # Otherwise a mistyped command gets looked up as a game name
+                # and silently starts a mirror for whatever it fuzzy-matches.
+                Write-Err2 "Unknown command '$($gameInput.Trim())' - type /help"
+                continue
+            }
             default {
                 Write-Divider
                 try {

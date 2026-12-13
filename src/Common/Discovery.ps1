@@ -136,8 +136,8 @@ function Select-BestExecutable {
         return $ordered[$PresetChoice - 1]
     }
 
-    # Discord's detection just checks the process name against its list, so
-    # any of these is equally "correct" - no need to ask, always take the
+    # Any of these is equally "correct" (the folder part is reproduced on
+    # deploy) - no need to ask, always take the
     # first, unless the user explicitly wants to pick (e.g. the first one
     # didn't get detected for some reason) via a trailing --pick flag.
     if (-not $ForcePrompt) {
