@@ -1,7 +1,7 @@
 # ---------------------------------------------------------------------------
-# Mirror queue - only one mirror runs at a time; anything requested while
-# one is active goes into $script:MirrorQueue and auto-starts once the
-# active mirror exits. Cross-platform: relies only on Get-Process/Path and
+# Mirror queue - mirrors run side by side by default; only games added with
+# /queue go into $script:MirrorQueue, and they start one at a time, each once
+# every running mirror has exited. Cross-platform: relies only on Get-Process/Path and
 # the Deploy-Stub/Start-Mirror dispatchers from PlatformDispatch.ps1.
 # ---------------------------------------------------------------------------
 
@@ -57,8 +57,8 @@ function Remove-QueuedMirror {
     $script:MirrorQueue = $kept
 }
 
-# Only one mirror is ever actually running, but /stop needs to reach a
-# queued-and-not-yet-started game too - "queued" is a real, user-visible
+# /stop needs to reach a queued-and-not-yet-started game too, not just
+# running ones - "queued" is a real, user-visible
 # state (shown in /status), not an implementation detail, so a queued game
 # should be cancelable by name just like a running one.
 function Stop-Mirror {

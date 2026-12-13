@@ -193,13 +193,15 @@ for filtering executables by `$script:AppOsKey`:
    non-launcher exes; `--pick` forces the interactive menu instead of
    auto-picking the first).
 
-**`Common/Queue.ps1`** — only one mirror runs at a time; anything requested
-while one is active goes into `$script:MirrorQueue` (a FIFO) and auto-starts
-via `Invoke-QueuePump` once the active mirror exits. `Stop-Mirror` (`/stop
+**`Common/Queue.ps1`** — mirrors run side by side by default (Discord credits
+several at once, confirmed live), and a game that's already running is
+refused rather than re-deployed over its locked exe. Only `/queue <game>`
+puts a game into `$script:MirrorQueue` (a FIFO); `Invoke-QueuePump` starts
+the next one once *no* mirror is running. `Stop-Mirror` (`/stop
 <name>`) matches against both the running process *and* the queue - a
 queued-but-not-yet-started game is a real, user-visible state (shown in
 `/status`), so it needs to be cancelable by name too, not just the one
-currently running. `Stop-AllMirrors` (`/stop all`) stops the running mirror
+currently running. `Stop-AllMirrors` (`/stop all`) stops every running mirror
 and clears the whole queue via `.Clear()`; don't let it drift back to only
 handling the active process, since with the queue that's no longer "all."
 

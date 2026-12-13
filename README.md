@@ -83,19 +83,20 @@ Discord client sees running.
 
 ## Commands
 
-The prompt (`quest-mirror >`) runs one mirror at a time. If you type another
-game while one is running, it's queued and starts automatically when the
-current one finishes.
+At the prompt (`quest-mirror >`), each game you type starts right away, next
+to any already running, so you can work on several Quests at once. To run
+them one after another instead, use `/queue`.
 
 | Command               | What it does                                     |
 | --------------------- | ------------------------------------------------ |
-| `<game name>`         | start a mirror, or queue it if one's running     |
+| `<game name>`         | start a mirror now, alongside any already running |
 | `<game name> --pick`  | choose which executable to use (if the first one didn't register) |
-| `/status`             | show the running mirror and the queue            |
+| `/queue <game name>`  | start it once every running mirror has finished  |
+| `/status`             | show running mirrors and the queue               |
 | `/stop <game name>`   | stop it if running, or cancel it if queued       |
-| `/stop all`           | stop the running mirror and clear the queue      |
+| `/stop all`           | stop every running mirror and clear the queue    |
 | `/help`               | show the command list                            |
-| `/exit` (or blank)    | quit (the running mirror keeps going)            |
+| `/exit` (or blank)    | quit (running mirrors keep going)                |
 
 ## FAQ
 

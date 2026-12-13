@@ -22,11 +22,10 @@ $ErrorActionPreference = 'Stop'
 
 $MirrorDurationSeconds = [int](17.5 * 60)
 $CacheMaxAgeHours = 24
-$Version = '2.2.0'
+$Version = '2.3.0'
 
-# FIFO of games waiting for the currently running mirror to finish - only one
-# mirror runs at a time, so anything requested while one is active gets
-# queued here instead of launching immediately.
+# FIFO of games added with /queue - each starts once every running mirror
+# has finished (a plain game name starts immediately instead).
 $script:MirrorQueue = New-Object System.Collections.Generic.Queue[object]
 
 # exeName -> game display name, recorded whenever a mirror launches, so

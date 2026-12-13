@@ -28,11 +28,10 @@ $ErrorActionPreference = 'Stop'
 
 $MirrorDurationSeconds = [int](17.5 * 60)
 $CacheMaxAgeHours = 24
-$Version = '2.2.0'
+$Version = '2.3.0'
 
-# FIFO of games waiting for the currently running mirror to finish - only one
-# mirror runs at a time, so anything requested while one is active gets
-# queued here instead of launching immediately.
+# FIFO of games added with /queue - each starts once every running mirror
+# has finished (a plain game name starts immediately instead).
 $script:MirrorQueue = New-Object System.Collections.Generic.Queue[object]
 
 # exeName -> game display name, recorded whenever a mirror launches, so
@@ -695,9 +694,9 @@ function Select-BestExecutable {
 
 # --- src/Common/Queue.ps1 --------------------------------------------------
 # ---------------------------------------------------------------------------
-# Mirror queue - only one mirror runs at a time; anything requested while
-# one is active goes into $script:MirrorQueue and auto-starts once the
-# active mirror exits. Cross-platform: relies only on Get-Process/Path and
+# Mirror queue - mirrors run side by side by default; only games added with
+# /queue go into $script:MirrorQueue, and they start one at a time, each once
+# every running mirror has exited. Cross-platform: relies only on Get-Process/Path and
 # the Deploy-Stub/Start-Mirror dispatchers from PlatformDispatch.ps1.
 # ---------------------------------------------------------------------------
 
@@ -753,8 +752,8 @@ function Remove-QueuedMirror {
     $script:MirrorQueue = $kept
 }
 
-# Only one mirror is ever actually running, but /stop needs to reach a
-# queued-and-not-yet-started game too - "queued" is a real, user-visible
+# /stop needs to reach a queued-and-not-yet-started game too, not just
+# running ones - "queued" is a real, user-visible
 # state (shown in /status), not an implementation detail, so a queued game
 # should be cancelable by name just like a running one.
 function Stop-Mirror {
@@ -1365,21 +1364,21 @@ function Read-MirrorCommand {
 function Show-Help {
     Write-Host ""
     Write-Host "  Commands" -ForegroundColor DarkCyan
-    Write-Host "    <game name>       start a mirror, or queue it if one's already running" -ForegroundColor Gray
+    Write-Host "    <game name>       start a mirror now, alongside any already running" -ForegroundColor Gray
     Write-Host "    <game name> --pick   choose which executable to use, if the first didn't work" -ForegroundColor Gray
-    Write-Host "    /status           show the running mirror and the queue" -ForegroundColor Gray
+    Write-Host "    /queue <game name>   start it once every running mirror has finished" -ForegroundColor Gray
+    Write-Host "    /status           show running mirrors and the queue" -ForegroundColor Gray
     Write-Host "    /stop <game name> stop it if running, or cancel it if queued (Tab to autocomplete)" -ForegroundColor Gray
-    Write-Host "    /stop all         stop the running mirror and clear the queue" -ForegroundColor Gray
+    Write-Host "    /stop all         stop every running mirror and clear the queue" -ForegroundColor Gray
     Write-Host "    /help             show this list" -ForegroundColor Gray
     Write-Host "    /exit             quit (or just press Enter)" -ForegroundColor Gray
     if ($Dev) {
-        Write-Host "    /dev [count] [seconds] [niche]   dev: run [100] different games for [15]s each" -ForegroundColor DarkYellow
-    }
+        Write-Host "    /dev [count] [seconds] [niche]   dev: run [100] different games for [15]s each" -ForegroundColor DarkYellow    }
     Write-Host ""
 }
 
 function Invoke-QuestMirror {
-    param([string]$RawName, [int]$PresetExeChoice = 0, [bool]$Interactive = $true)
+    param([string]$RawName, [int]$PresetExeChoice = 0, [bool]$Interactive = $true, [bool]$Queue = $false)
 
     $forcePick = $false
     if ($RawName -match '^(.*?)\s+--?pick$') {
@@ -1453,9 +1452,17 @@ function Invoke-QuestMirror {
     $exeName = $exe.name
     Write-Ok "Target exe: $exeName"
 
-    if ($Interactive -and (Test-MirrorActive)) {
+    # Discord credits several mirrors at once (confirmed live), so games start
+    # immediately alongside each other; /queue opts into waiting instead.
+    if ($Queue -and (Test-MirrorActive)) {
         $script:MirrorQueue.Enqueue([PSCustomObject]@{ ExeName = $exeName; DisplayName = $chosen.name })
-        Write-Ok "Queued `"$($chosen.name)`" - starts automatically once the current mirror finishes (position $($script:MirrorQueue.Count))"
+        Write-Ok "Queued `"$($chosen.name)`" - starts automatically once every running mirror finishes (position $($script:MirrorQueue.Count))"
+        return
+    }
+
+    # Re-copying the stub over a running exe would fail on the file lock.
+    if (@(Get-ActiveMirrorInfo | Where-Object { $_.ExeName -eq $exeName }).Count -gt 0) {
+        Write-Warn2 "$($chosen.name) is already running"
         return
     }
 
@@ -1491,6 +1498,15 @@ if ($GameName) {
             '^/status$' { Show-ActiveMirrors; continue }
             '^/stop\s+all$' { Stop-AllMirrors; continue }
             '^/stop\s+(.+)$' { Stop-Mirror -Query $Matches[1].Trim(); continue }
+            '^/queue\s+(.+)$' {
+                Write-Divider
+                try {
+                    Invoke-QuestMirror -RawName $Matches[1].Trim() -Interactive $true -Queue $true
+                } catch {
+                    Write-Err2 "Unexpected error: $($_.Exception.Message)"
+                }
+                continue
+            }
             '^/dev(?:\s+batch)?(?:\s+(\d+))?(?:\s+(\d+))?(?:\s+(niche|popular))?$' {
                 if (-not $Dev) { Write-Err2 "Dev commands need the script started with -Dev"; continue }
                 $count = if ($Matches[1]) { [int]$Matches[1] } else { 100 }
@@ -1526,5 +1542,5 @@ if ($GameName) {
     if ($script:MirrorQueue.Count -gt 0) {
         Write-Warn2 "$($script:MirrorQueue.Count) queued game(s) will NOT start - the queue only advances while this window is open"
     }
-    Write-Meta "Bye - a running mirror keeps going until it expires or you /stop it."
+    Write-Meta "Bye - running mirrors keep going until they expire."
 }
