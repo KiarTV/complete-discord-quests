@@ -10,6 +10,14 @@ using System.Runtime.InteropServices;
 public class QuestMirrorNative {
     [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr hProcess, int infoClass, IntPtr[] info, int size, out int returned);
+    // PROCESS_BASIC_INFORMATION is six pointer-sized fields; the last is the parent PID.
+    public static int GetParentId(IntPtr hProcess) {
+        IntPtr[] info = new IntPtr[6];
+        int returned;
+        return NtQueryInformationProcess(hProcess, 0, info, info.Length * IntPtr.Size, out returned) == 0 ? info[5].ToInt32() : 0;
+    }
 }
 "@
 
@@ -198,9 +206,13 @@ function Stop-MirrorProcess-Windows {
     # System32\timeout.exe, not under $script:MirrorsDir. Confirmed via a
     # live report of exactly this: /stop reported success, but the process
     # was still running afterward.
-    $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$ProcessId" -ErrorAction SilentlyContinue
-    foreach ($child in $children) {
-        Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue
+    # Parent looked up natively: a Win32_Process query takes 50-150ms per stop.
+    foreach ($child in Get-Process -Name timeout -ErrorAction SilentlyContinue) {
+        # .Handle throws for processes that exited or belong to someone else.
+        try { $parentId = [QuestMirrorNative]::GetParentId($child.Handle) } catch { continue }
+        if ($parentId -eq $ProcessId) {
+            Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue
+        }
     }
     Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
 }

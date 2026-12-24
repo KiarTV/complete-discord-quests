@@ -28,7 +28,7 @@ $ErrorActionPreference = 'Stop'
 
 $MirrorDurationSeconds = [int](17.5 * 60)
 $CacheMaxAgeHours = 24
-$Version = '2.3.0'
+$Version = '2.3.1'
 
 # FIFO of games added with /queue - each starts once every running mirror
 # has finished (a plain game name starts immediately instead).
@@ -253,6 +253,14 @@ using System.Runtime.InteropServices;
 public class QuestMirrorNative {
     [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr hProcess, int infoClass, IntPtr[] info, int size, out int returned);
+    // PROCESS_BASIC_INFORMATION is six pointer-sized fields; the last is the parent PID.
+    public static int GetParentId(IntPtr hProcess) {
+        IntPtr[] info = new IntPtr[6];
+        int returned;
+        return NtQueryInformationProcess(hProcess, 0, info, info.Length * IntPtr.Size, out returned) == 0 ? info[5].ToInt32() : 0;
+    }
 }
 "@
 
@@ -441,9 +449,13 @@ function Stop-MirrorProcess-Windows {
     # System32\timeout.exe, not under $script:MirrorsDir. Confirmed via a
     # live report of exactly this: /stop reported success, but the process
     # was still running afterward.
-    $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$ProcessId" -ErrorAction SilentlyContinue
-    foreach ($child in $children) {
-        Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue
+    # Parent looked up natively: a Win32_Process query takes 50-150ms per stop.
+    foreach ($child in Get-Process -Name timeout -ErrorAction SilentlyContinue) {
+        # .Handle throws for processes that exited or belong to someone else.
+        try { $parentId = [QuestMirrorNative]::GetParentId($child.Handle) } catch { continue }
+        if ($parentId -eq $ProcessId) {
+            Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue
+        }
     }
     Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
 }
@@ -709,7 +721,17 @@ function Get-ActiveMirrorProcesses {
     # second one moments later returns null or throws. Capture it once, and
     # never let one uncooperative process take down the whole polling loop -
     # confirmed live: this exact race crashed the interactive prompt.
-    return Get-Process | Where-Object {
+    $procs = Get-Process
+    if ($script:PlatformOS -eq 'win32') {
+        # Reading .Path for every process takes ~60ms, and this runs on every
+        # /stop keystroke - so only check processes named like a deployed stub.
+        # Windows only: macOS process names may not match the filename.
+        $names = @{}
+        Get-ChildItem -LiteralPath $script:MirrorsDir -Recurse -File -ErrorAction SilentlyContinue |
+            ForEach-Object { $names[($_.Name -replace '\.exe$')] = $true }
+        $procs = $procs | Where-Object { $names.ContainsKey($_.ProcessName) }
+    }
+    return $procs | Where-Object {
         try {
             $path = $_.Path
             $path -and $path.StartsWith($script:MirrorsDir, [StringComparison]::OrdinalIgnoreCase)
@@ -1322,11 +1344,11 @@ function Read-MirrorCommand {
             continue
         }
 
-        # Keep this sleep short so typing stays responsive - a 150ms poll
-        # here made every keystroke feel laggy. The queue pump itself (which
+        # Keep this sleep short so typing stays responsive - Windows rounds it
+        # up to its ~15ms timer tick, so 25 really slept ~31ms per keystroke. The queue pump itself (which
         # enumerates all processes) only needs to run every couple seconds,
         # not on every idle tick, so it's throttled separately below.
-        Start-Sleep -Milliseconds 25
+        Start-Sleep -Milliseconds 10
         if (((Get-Date) - $lastPump).TotalMilliseconds -lt 2000) { continue }
         $lastPump = Get-Date
 

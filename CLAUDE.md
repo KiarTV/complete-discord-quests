@@ -157,8 +157,9 @@ platform's implementation.
   the script itself runs elevated: UIPI blocks a standard-integrity Discord
   process from seeing an elevated one, so the launch is handed to a
   temporary Limited-rights scheduled task instead of being spawned directly.
-  `Stop-MirrorProcess-Windows` kills the tracked PID's children (found via
-  `Win32_Process -Filter "ParentProcessId=..."`) before the PID itself —
+  `Stop-MirrorProcess-Windows` kills the tracked PID's `timeout.exe` child (parent PID read
+  via `NtQueryInformationProcess`; a `Win32_Process` query made `/stop`
+  laggy) before the PID itself —
   `cmd.exe /c timeout ...` runs `timeout.exe` as a *child* process sharing
   the same console, and `Stop-Process` doesn't cascade to children, so
   killing only the tracked PID left `timeout.exe` (and the console it was

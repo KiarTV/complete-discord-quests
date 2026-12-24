@@ -14,7 +14,17 @@ function Get-ActiveMirrorProcesses {
     # second one moments later returns null or throws. Capture it once, and
     # never let one uncooperative process take down the whole polling loop -
     # confirmed live: this exact race crashed the interactive prompt.
-    return Get-Process | Where-Object {
+    $procs = Get-Process
+    if ($script:PlatformOS -eq 'win32') {
+        # Reading .Path for every process takes ~60ms, and this runs on every
+        # /stop keystroke - so only check processes named like a deployed stub.
+        # Windows only: macOS process names may not match the filename.
+        $names = @{}
+        Get-ChildItem -LiteralPath $script:MirrorsDir -Recurse -File -ErrorAction SilentlyContinue |
+            ForEach-Object { $names[($_.Name -replace '\.exe$')] = $true }
+        $procs = $procs | Where-Object { $names.ContainsKey($_.ProcessName) }
+    }
+    return $procs | Where-Object {
         try {
             $path = $_.Path
             $path -and $path.StartsWith($script:MirrorsDir, [StringComparison]::OrdinalIgnoreCase)

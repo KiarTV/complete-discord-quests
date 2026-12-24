@@ -312,11 +312,11 @@ function Read-MirrorCommand {
             continue
         }
 
-        # Keep this sleep short so typing stays responsive - a 150ms poll
-        # here made every keystroke feel laggy. The queue pump itself (which
+        # Keep this sleep short so typing stays responsive - Windows rounds it
+        # up to its ~15ms timer tick, so 25 really slept ~31ms per keystroke. The queue pump itself (which
         # enumerates all processes) only needs to run every couple seconds,
         # not on every idle tick, so it's throttled separately below.
-        Start-Sleep -Milliseconds 25
+        Start-Sleep -Milliseconds 10
         if (((Get-Date) - $lastPump).TotalMilliseconds -lt 2000) { continue }
         $lastPump = Get-Date
 
