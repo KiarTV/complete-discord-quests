@@ -7,6 +7,7 @@
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public class QuestMirrorNative {
     [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
@@ -17,6 +18,25 @@ public class QuestMirrorNative {
         IntPtr[] info = new IntPtr[6];
         int returned;
         return NtQueryInformationProcess(hProcess, 0, info, info.Length * IntPtr.Size, out returned) == 0 ? info[5].ToInt32() : 0;
+    }
+    [DllImport("kernel32.dll")]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint flags, StringBuilder path, ref int size);
+    // Unlike Process.Path this also works for anti-cheat protected games: it
+    // only needs PROCESS_QUERY_LIMITED_INFORMATION (0x1000). Null if refused.
+    public static string GetProcessPath(int processId) {
+        IntPtr h = OpenProcess(0x1000, false, processId);
+        if (h == IntPtr.Zero) return null;
+        try {
+            StringBuilder path = new StringBuilder(1024);
+            int size = path.Capacity;
+            return QueryFullProcessImageNameW(h, 0, path, ref size) ? path.ToString() : null;
+        } finally {
+            CloseHandle(h);
+        }
     }
 }
 "@

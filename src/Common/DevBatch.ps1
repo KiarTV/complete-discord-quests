@@ -14,7 +14,7 @@ function Get-DevBatchGames {
     # entries are obscure/test apps. Storefront links are the same "this is
     # a real release" signal Find-GameMatch tie-breaks on.
     $candidates = foreach ($app in $Apps) {
-        $exe = @($app.executables | Where-Object { $_.os -eq $script:AppOsKey -and -not $_.is_launcher }) | Select-Object -First 1
+        $exe = @($app.executables | Where-Object { $_.os -eq $script:AppOsKey -and -not $_.is_launcher -and $_.name -notlike '>*' }) | Select-Object -First 1
         if ($exe) {
             [PSCustomObject]@{
                 ExeName = $exe.name
@@ -59,6 +59,22 @@ function Test-DevBatchAbort {
     } catch {
     }
     return $false
+}
+
+function Remove-DevStub {
+    param([string]$Target)
+    # 100 copies of the stub would otherwise pile up in the mirrors dir.
+    # The image can stay locked for a moment after the process exits.
+    for ($try = 0; $try -lt 10 -and $Target -and (Test-Path -LiteralPath $Target); $try++) {
+        Remove-Item -LiteralPath $Target -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $Target) { Start-Sleep -Milliseconds 200 }
+    }
+    # Also drop the now-empty game folders the stub was nested in.
+    $dir = if ($Target) { Split-Path $Target }
+    while ($dir -and $dir.Length -gt $script:MirrorsDir.Length -and -not (Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+        $dir = Split-Path $dir
+    }
 }
 
 function Invoke-DevBatch {
@@ -109,18 +125,7 @@ function Invoke-DevBatch {
             Write-Err2 "Failed: $($_.Exception.Message)"
             $failed++
         } finally {
-            # 100 copies of the stub would otherwise pile up in the mirrors dir.
-            # The image can stay locked for a moment after the process exits.
-            for ($try = 0; $try -lt 10 -and $target -and (Test-Path $target); $try++) {
-                Remove-Item $target -Force -ErrorAction SilentlyContinue
-                if (Test-Path $target) { Start-Sleep -Milliseconds 200 }
-            }
-            # Also drop the now-empty game folders the stub was nested in.
-            $dir = if ($target) { Split-Path $target }
-            while ($dir -and $dir.Length -gt $script:MirrorsDir.Length -and -not (Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
-                Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
-                $dir = Split-Path $dir
-            }
+            Remove-DevStub -Target $target
         }
 
         if ($aborted) {

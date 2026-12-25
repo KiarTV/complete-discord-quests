@@ -19,6 +19,7 @@ $files = @(
     'src/Common/Discovery.ps1'
     'src/Common/Queue.ps1'
     'src/Common/DevBatch.ps1'
+    'src/Common/DevIdle.ps1'
     'src/Common/InputLoop.ps1'
     'src/Main.Driver.ps1'
 )

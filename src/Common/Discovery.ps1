@@ -120,6 +120,9 @@ function Find-GameMatch {
 function Select-BestExecutable {
     param($Executables, [int]$PresetChoice = 0, [bool]$ForcePrompt = $false)
 
+    # A leading '>' (>javaw.exe) is Discord's "bare filename" marker, not a
+    # deployable name; every game that has one also lists a normal exe.
+    $Executables = @($Executables | Where-Object { $_.name -notlike '>*' })
     $osExes = @($Executables | Where-Object { $_.os -eq $script:AppOsKey -and -not $_.is_launcher })
     if ($osExes.Count -eq 0) {
         $osExes = @($Executables | Where-Object { $_.os -eq $script:AppOsKey })

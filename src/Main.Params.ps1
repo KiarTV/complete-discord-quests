@@ -14,8 +14,13 @@
 param(
     [string]$GameName,
     [int]$ExeChoice = 0,
-    # Unlocks dev-only REPL commands (/dev batch) - see Common/DevBatch.ps1.
-    [switch]$Dev
+    # Unlocks dev-only REPL commands (/dev batch, /dev idle) - see
+    # Common/DevBatch.ps1 and Common/DevIdle.ps1.
+    [switch]$Dev,
+    # With -Dev: go straight into idle mode, optionally always for -GameName.
+    [switch]$Idle,
+    # Process names idle mode must not treat as a real game.
+    [string[]]$IdleIgnore = @()
 )
 
 $ErrorActionPreference = 'Stop'

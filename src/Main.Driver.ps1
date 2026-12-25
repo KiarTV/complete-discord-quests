@@ -15,12 +15,15 @@ function Show-Help {
     Write-Host "    /help             show this list" -ForegroundColor Gray
     Write-Host "    /exit             quit (or just press Enter)" -ForegroundColor Gray
     if ($Dev) {
-        Write-Host "    /dev [count] [seconds] [niche]   dev: run [100] different games for [15]s each" -ForegroundColor DarkYellow    }
+        Write-Host "    /dev [count] [seconds] [niche]   dev: run [100] different games for [15]s each" -ForegroundColor DarkYellow
+        Write-Host "    /dev idle [game name]            dev: keep one mirror running whenever you're not playing (Esc leaves)" -ForegroundColor DarkYellow
+    }
     Write-Host ""
 }
 
-function Invoke-QuestMirror {
-    param([string]$RawName, [int]$PresetExeChoice = 0, [bool]$Interactive = $true, [bool]$Queue = $false)
+# Typed name -> the game and exe to mirror, or nothing (after printing why).
+function Resolve-QuestGame {
+    param([string]$RawName, $Apps, [int]$PresetExeChoice = 0, [bool]$Interactive = $true)
 
     $forcePick = $false
     if ($RawName -match '^(.*?)\s+--?pick$') {
@@ -36,7 +39,7 @@ function Invoke-QuestMirror {
 
     Write-Step "Resolving `"$RawName`""
 
-    $apps = Get-DetectableApps
+    if (-not $Apps) { $Apps = Get-DetectableApps }
 
     # Not named $matches - that's PowerShell's automatic -match variable
     # (names are case-insensitive), so any -match in between would clobber it.
@@ -91,29 +94,47 @@ function Invoke-QuestMirror {
     }
 
     # Full relative path, folder included - see Deploy-Stub-Windows.
-    $exeName = $exe.name
-    Write-Ok "Target exe: $exeName"
+    Write-Ok "Target exe: $($exe.name)"
+    return [PSCustomObject]@{ ExeName = $exe.name; DisplayName = $chosen.name }
+}
+
+function Invoke-QuestMirror {
+    param([string]$RawName, [int]$PresetExeChoice = 0, [bool]$Interactive = $true, [bool]$Queue = $false)
+
+    $game = Resolve-QuestGame -RawName $RawName -PresetExeChoice $PresetExeChoice -Interactive $Interactive
+    if (-not $game) { return }
 
     # Discord credits several mirrors at once (confirmed live), so games start
     # immediately alongside each other; /queue opts into waiting instead.
     if ($Queue -and (Test-MirrorActive)) {
-        $script:MirrorQueue.Enqueue([PSCustomObject]@{ ExeName = $exeName; DisplayName = $chosen.name })
-        Write-Ok "Queued `"$($chosen.name)`" - starts automatically once every running mirror finishes (position $($script:MirrorQueue.Count))"
+        $script:MirrorQueue.Enqueue([PSCustomObject]@{ ExeName = $game.ExeName; DisplayName = $game.DisplayName })
+        Write-Ok "Queued `"$($game.DisplayName)`" - starts automatically once every running mirror finishes (position $($script:MirrorQueue.Count))"
         return
     }
 
     # Re-copying the stub over a running exe would fail on the file lock.
-    if (@(Get-ActiveMirrorInfo | Where-Object { $_.ExeName -eq $exeName }).Count -gt 0) {
-        Write-Warn2 "$($chosen.name) is already running"
+    if (@(Get-ActiveMirrorInfo | Where-Object { $_.ExeName -eq $game.ExeName }).Count -gt 0) {
+        Write-Warn2 "$($game.DisplayName) is already running"
         return
     }
 
-    Start-MirrorForGame -ExeName $exeName -DisplayName $chosen.name
+    Start-MirrorForGame -ExeName $game.ExeName -DisplayName $game.DisplayName
 }
 
 Initialize-Platform
 
-if ($GameName) {
+if ($Idle) {
+    if (-not $Dev) {
+        Write-Err2 "-Idle is a dev feature - start the script with -Dev -Idle"
+        exit 1
+    }
+    try {
+        Invoke-DevIdle -RawName $GameName
+    } catch {
+        Write-Err2 "Unexpected error: $($_.Exception.Message)"
+        exit 1
+    }
+} elseif ($GameName) {
     try {
         Invoke-QuestMirror -RawName $GameName -PresetExeChoice $ExeChoice -Interactive $false
     } catch {
@@ -124,7 +145,7 @@ if ($GameName) {
     Write-BigBanner
     $platformLabel = if ($script:PlatformOS -eq 'darwin') { 'macOS' } else { 'Windows' }
     Write-Meta "Platform: $platformLabel"
-    if ($Dev) { Write-Meta "Dev mode on - /dev [count] [seconds] [niche] available" }
+    if ($Dev) { Write-Meta "Dev mode on - /dev [count] [seconds] [niche] and /dev idle [game] available" }
     Write-Meta "Each mirror runs ~17.5 min. Type /help for commands."
 
     while ($true) {
@@ -144,6 +165,16 @@ if ($GameName) {
                 Write-Divider
                 try {
                     Invoke-QuestMirror -RawName $Matches[1].Trim() -Interactive $true -Queue $true
+                } catch {
+                    Write-Err2 "Unexpected error: $($_.Exception.Message)"
+                }
+                continue
+            }
+            '^/dev\s+idle(?:\s+(.+))?$' {
+                if (-not $Dev) { Write-Err2 "Dev commands need the script started with -Dev"; continue }
+                Write-Divider
+                try {
+                    Invoke-DevIdle -RawName $Matches[1]
                 } catch {
                     Write-Err2 "Unexpected error: $($_.Exception.Message)"
                 }

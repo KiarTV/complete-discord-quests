@@ -45,6 +45,7 @@ src/
 │   ├── Discovery.ps1          # Get-DetectableApps, matching/scoring, Steam fallback, exe selection
 │   ├── Queue.ps1              # mirror queue, /stop, /status, Start-MirrorForGame
 │   ├── DevBatch.ps1           # dev-only /dev [count] [seconds] [niche] (needs -Dev): many games back to back
+│   ├── DevIdle.ps1            # dev-only /dev idle [game] / -Dev -Idle: one mirror whenever no real game runs
 │   └── InputLoop.ps1          # completion-menu rendering + the custom Read-MirrorCommand key loop
 └── Platform/
     ├── Windows.ps1            # Windows-only mechanics (see below)
@@ -206,6 +207,18 @@ currently running. `Stop-AllMirrors` (`/stop all`) stops every running mirror
 and clears the whole queue via `.Clear()`; don't let it drift back to only
 handling the active process, since with the queue that's no longer "all."
 
+**`Common/DevIdle.ps1`** — dev-only, Windows-only idle loop. A real game is
+a process that owns a main window and either matches a non-launcher list entry
+by path suffix or runs from a Steam/Epic/Xbox game folder (Discord's list
+misses many games - confirmed live with Rob Run). Paths come from
+`GetProcessPath`, since `Process.Path` is null for anti-cheat games; if even
+that is refused, a filename only one app uses is enough. Minecraft Java is matched by window title, since the
+list's `>javaw.exe` entry would match any Java app. A leading `>` in the list
+means "bare filename" and can't be deployed, so the exe pickers skip those
+entries. Idle mode stops its mirror by stub path in a `finally` (Ctrl+C can
+land before a PID is known) and must never stop a mirror it didn't start.
+`-IdleIgnore name1,name2` exempts processes that wrongly count as a game.
+
 **`Common/InputLoop.ps1`** — `Read-MirrorCommand` is a custom key-by-key
 input loop (not `Read-Host`) — this is deliberate, because `Read-Host` blocks
 the thread and the queue can't advance while blocked. It also drives the
@@ -216,10 +229,10 @@ from the real cursor under Windows Terminal's ConPTY. If VT mode can't be
 enabled or the window is too short, everything falls back to a plain
 single-line ghost-text/Tab-cycle completion, unchanged.
 
-**`Main.Driver.ps1`** — `Show-Help`, `Invoke-QuestMirror` (the top-level
-resolve → match → select-exe → deploy → start pipeline), and the bottom
-driver block that calls `Initialize-Platform` and then either runs the
-non-interactive `-GameName` path or the REPL loop.
+**`Main.Driver.ps1`** — `Show-Help`, `Resolve-QuestGame` (resolve → match →
+select-exe), `Invoke-QuestMirror` (that plus deploy → start), and the bottom
+driver block that calls `Initialize-Platform` and then either runs
+`-Dev -Idle`, the non-interactive `-GameName` path or the REPL loop.
 
 ### Key invariants worth knowing before editing
 
