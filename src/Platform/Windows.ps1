@@ -126,8 +126,10 @@ function Start-DeElevated {
     # running elevated, the stub must still launch at standard integrity, so
     # hand the launch to a Limited-rights scheduled task instead of spawning
     # it directly (which would inherit our elevated token).
-    $escapedPath = $FilePath.Replace("'", "''")
-    $escapedArgs = $Arguments.Replace("'", "''")
+    # Not just Replace("'", "''"): PowerShell also ends a string at curly quotes,
+    # and the exe name comes from Discord's remote, self-registered list.
+    $escapedPath = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($FilePath)
+    $escapedArgs = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Arguments)
     $inner = "Start-Process -FilePath '$escapedPath' -ArgumentList '$escapedArgs' -WindowStyle Normal"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
 

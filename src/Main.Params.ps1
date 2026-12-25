@@ -27,7 +27,7 @@ $ErrorActionPreference = 'Stop'
 
 $MirrorDurationSeconds = [int](17.5 * 60)
 $CacheMaxAgeHours = 24
-$Version = '2.3.2'
+$Version = '2.3.3'
 
 # FIFO of games added with /queue - each starts once every running mirror
 # has finished (a plain game name starts immediately instead).
